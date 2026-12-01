@@ -24,6 +24,12 @@ $DefaultPassword = "Antc@Local2026"
 
 function Step($m) { Write-Host ""; Write-Host "==> $m" -ForegroundColor Cyan }
 
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    if (Test-Path "C:\Program Files\dotnet\dotnet.exe") {
+        $env:Path = "C:\Program Files\dotnet;" + $env:Path
+    }
+}
+
 Step "Kiem tra .NET SDK"
 $sdks = & dotnet --list-sdks 2>$null
 $sdk10 = $sdks | Where-Object { $_ -match '^10\.' } | Select-Object -Last 1

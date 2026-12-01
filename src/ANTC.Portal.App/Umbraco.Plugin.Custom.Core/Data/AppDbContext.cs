@@ -140,6 +140,13 @@ public class AppDbContext : DbContext
             e.Property(x => x.CancelledBy).HasMaxLength(100);
             e.Property(x => x.CancelReasonCode).HasMaxLength(30);
             e.Property(x => x.CancelReasonText).HasMaxLength(500);
+            e.Property(x => x.FulfillmentStatus).HasMaxLength(30).HasDefaultValue("pending");
+            e.Property(x => x.DeliveryType).HasMaxLength(30);
+            e.Property(x => x.TrackingCode).HasMaxLength(100);
+            e.Property(x => x.RecipientAddress).HasMaxLength(500);
+            e.Property(x => x.BankAccountInfo).HasMaxLength(200);
+            e.Property(x => x.FulfillmentNotes).HasMaxLength(1000);
+            e.Property(x => x.FulfilledBy).HasMaxLength(100);
             e.HasOne(x => x.Draw).WithMany(x => x.Winners).HasForeignKey(x => x.DrawId).OnDelete(DeleteBehavior.Cascade);
         });
 

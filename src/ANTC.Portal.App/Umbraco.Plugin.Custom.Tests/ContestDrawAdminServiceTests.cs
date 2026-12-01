@@ -164,6 +164,7 @@ public class ContestDrawAdminServiceTests
         f.Person(null, 20); f.Person("bad-phone", 20);
         f.Person("0900000002", 20).Status = EntryStatuses.InProgress;
         f.Person("0900000003", 20).ContestId = f.OtherId;
+        f.Person("0900000004", 20).Mode = EntryModes.Anon;
         await f.Db.SaveChangesAsync();
         var preview = await f.Service.PreviewDrawAsync(new(f.ContestId, 10), default);
         Assert.Equal(2, preview.EligibleCount); Assert.Equal(12, preview.SuggestedMinScore);
@@ -307,6 +308,95 @@ public class ContestDrawAdminServiceTests
             Assert.Equal("DRAW_SNAPSHOT_UNAVAILABLE", (await Assert.ThrowsAsync<ContestAdminConflictException>(() => service.ExportDrawAsync(draw.Id, false, default))).Code);
         }
         finally { SqliteConnection.ClearAllPools(); File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task SearchDraws_UsesProjection_CorrectlyDetectsSnapshotAndRedactionStatus()
+    {
+        await using var f = await Fixture.Create();
+        f.Person("0912345678", 10);
+        await f.Db.SaveChangesAsync();
+        var drawDto = await f.Service.CreateDrawAsync(f.Request(0, 1), "actor", default);
+
+        // 1. Draw bình thường có snapshot
+        var searchNormal = await f.Service.SearchDrawsAsync(null, 1, 10, default);
+        var item1 = Assert.Single(searchNormal.Items);
+        Assert.True(item1.HasEligibleSnapshot);
+        Assert.False(item1.EligibleSnapshotRedacted);
+
+        // 2. Draw sau khi redact (chứa "Phone":"")
+        var dbDraw = await f.Db.Draws.SingleAsync(d => d.Id == drawDto.Id);
+        dbDraw.EligibleSnapshotJson = "[{\"EntryId\":1,\"Code\":\"AD-001\",\"FullName\":\"\",\"Phone\":\"\",\"Score\":10}]";
+        await f.Db.SaveChangesAsync();
+
+        var searchRedacted = await f.Service.SearchDrawsAsync(null, 1, 10, default);
+        var item2 = Assert.Single(searchRedacted.Items);
+        Assert.True(item2.HasEligibleSnapshot);
+        Assert.True(item2.EligibleSnapshotRedacted);
+
+        var getRedacted = await f.Service.GetDrawAsync(drawDto.Id, default);
+        Assert.NotNull(getRedacted);
+        Assert.True(getRedacted.HasEligibleSnapshot);
+        Assert.True(getRedacted.EligibleSnapshotRedacted);
+
+        // 3. Draw không có snapshot
+        dbDraw.EligibleSnapshotJson = null;
+        await f.Db.SaveChangesAsync();
+
+        var searchNull = await f.Service.SearchDrawsAsync(null, 1, 10, default);
+        var item3 = Assert.Single(searchNull.Items);
+        Assert.False(item3.HasEligibleSnapshot);
+        Assert.False(item3.EligibleSnapshotRedacted);
+
+        var getNull = await f.Service.GetDrawAsync(drawDto.Id, default);
+        Assert.NotNull(getNull);
+        Assert.False(getNull.HasEligibleSnapshot);
+        Assert.False(getNull.EligibleSnapshotRedacted);
+    }
+
+    [Fact]
+    public async Task ExportDrawWinners_OptimizedExtraction_CorrectlyMapsSubmittedAt()
+    {
+        await using var f = await Fixture.Create();
+        var p1 = f.Person("0912345678", 10, -10);
+        var p2 = f.Person("0987654321", 10, -5);
+        await f.Db.SaveChangesAsync();
+
+        var draw = await f.Service.CreateDrawAsync(f.Request(0, 1), "actor", default);
+        var winnerExport = await f.Service.ExportDrawWinnersAsync(draw.Id, default);
+        Assert.NotNull(winnerExport);
+        var winnerRow = Assert.Single(winnerExport);
+        Assert.NotNull(winnerRow.SubmittedAt);
+
+        var winnerDto = Assert.Single(draw.Winners);
+        var expectedSubmittedAt = winnerDto.Code == p1.Code ? p1.SubmittedAt : p2.SubmittedAt;
+        Assert.Equal(DateTime.SpecifyKind(expectedSubmittedAt!.Value, DateTimeKind.Utc), winnerRow.SubmittedAt);
+
+        // Kiểm tra an toàn khi snapshot bị lỗi cú pháp
+        var dbDraw = await f.Db.Draws.SingleAsync(d => d.Id == draw.Id);
+        dbDraw.EligibleSnapshotJson = "{ invalid json }";
+        await f.Db.SaveChangesAsync();
+
+        var safeExport = await f.Service.ExportDrawWinnersAsync(draw.Id, default);
+        Assert.NotNull(safeExport);
+        var safeRow = Assert.Single(safeExport);
+        Assert.Null(safeRow.SubmittedAt);
+    }
+
+    [Fact]
+    public async Task CreateDraw_UsesRelaxedJsonEscaping_PreservesUtf8Vietnamese()
+    {
+        await using var f = await Fixture.Create();
+        var person = f.Person("0912345678", 10);
+        person.FullName = "Nguyễn Văn Đạt";
+        await f.Db.SaveChangesAsync();
+
+        var draw = await f.Service.CreateDrawAsync(f.Request(0, 1), "actor", default);
+        var dbDraw = await f.Db.Draws.SingleAsync(d => d.Id == draw.Id);
+
+        // UTF-8 tiếng Việt phải được lưu trực tiếp không bị unicode-escaped dạng \uXXXX
+        Assert.Contains("Nguyễn Văn Đạt", dbDraw.EligibleSnapshotJson!);
+        Assert.DoesNotContain("\\u", dbDraw.EligibleSnapshotJson!);
     }
 
     private sealed class Fixture : IAsyncDisposable

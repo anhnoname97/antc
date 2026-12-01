@@ -187,6 +187,31 @@ public class PortalDrawServiceTests
     }
 
     [Fact]
+    public async Task Spin_WhenPoolExhausted_AllowsLowerThresholdToAwardRemainingPrizes()
+    {
+        await using var f = await Fixture.Create();
+        long id = f.Contest("A", Now.AddDays(-2), 0, out long prize); await f.Db.SaveChangesAsync();
+        await f.Allocate(id, prize, 2);
+        f.Person(id, "0911111111", 10);
+        f.Person(id, "0922222222", 8);
+        await f.Db.SaveChangesAsync();
+
+        var r1 = await f.Portal.SpinAsync(id, prize, 10, Guid.NewGuid(), "member:x", default);
+        Assert.Equal("091****111", r1.Winner.Phone);
+
+        var detailExhausted = await f.Portal.GetAsync(id, null, default);
+        Assert.False(detailExhausted.MinScoreLocked);
+        Assert.NotNull(detailExhausted.MinScoreWarning);
+
+        var exHigher = await Assert.ThrowsAsync<ContestAdminValidationException>(() => f.Portal.SpinAsync(id, prize, 11, Guid.NewGuid(), "member:x", default));
+        Assert.Contains("minScore", exHigher.Fields.Keys);
+
+        var r2 = await f.Portal.SpinAsync(id, prize, 8, Guid.NewGuid(), "member:x", default);
+        Assert.Equal("092****222", r2.Winner.Phone);
+        Assert.Equal(2, await f.Db.Draws.CountAsync());
+    }
+
+    [Fact]
     public async Task Get_MixedDrawThresholds_UsesFirstDrawAndWarns()
     {
         await using var f = await Fixture.Create();
@@ -381,6 +406,100 @@ public class PortalDrawServiceTests
     {
         var action = typeof(Umbraco.Plugin.Custom.Api.Controllers.PortalDrawController).GetMethod("SaveDisplay")!;
         Assert.NotNull(action.GetCustomAttributes(typeof(Microsoft.AspNetCore.Mvc.ValidateAntiForgeryTokenAttribute), true).SingleOrDefault());
+    }
+
+    [Fact]
+    public async Task Spin_Batch_AwardsMultipleWinnersInSingleDraw()
+    {
+        await using var f = await Fixture.Create();
+        long id = f.Contest("A", Now.AddDays(-2), 0, out long prize);
+        await f.Db.SaveChangesAsync();
+        await f.Allocate(id, prize, 5);
+        for (int i = 1; i <= 6; i++)
+        {
+            f.Person(id, $"091111110{i}", 10);
+        }
+        await f.Db.SaveChangesAsync();
+
+        var spin = await f.Portal.SpinAsync(id, prize, 0, 3, Guid.NewGuid(), "member:x", default);
+        Assert.NotNull(spin.Winners);
+        Assert.Equal(3, spin.Winners.Count);
+        Assert.Equal(spin.Winner.Code, spin.Winners[0].Code);
+        Assert.Equal(1, spin.Winners[0].Rank);
+        Assert.Equal(2, spin.Winners[1].Rank);
+        Assert.Equal(3, spin.Winners[2].Rank);
+        Assert.Equal(3, spin.Winners.Select(w => w.Code).Distinct().Count());
+        Assert.Equal(3, spin.Prize.Awarded);
+        Assert.Equal(2, spin.Prize.Remaining);
+
+        // Xác nhận trong CSDL chỉ tạo 1 Draw có 3 DrawWinner
+        var draw = await f.Db.Draws.Include(d => d.Winners).SingleAsync(d => d.Id == spin.DrawId);
+        Assert.Equal(3, draw.Winners.Count);
+        Assert.Equal(3, draw.WinnersRequested);
+    }
+
+    [Fact]
+    public async Task SyncState_GetAndSet_UpdatesSequenceAndFields()
+    {
+        await using var f = await Fixture.Create();
+        long contestId = 12345;
+
+        // Ban đầu chưa có sync -> khởi tạo mặc định seq = 0, scene = "idle", stageConnected = false
+        var initial = await f.Portal.GetSyncStateAsync(contestId);
+        Assert.Equal(0, initial.Seq);
+        Assert.Equal("idle", initial.Scene);
+        Assert.False(initial.StageConnected);
+
+        // Cập nhật lệnh sync đầu tiên
+        var cmd1 = new PortalDrawSyncCommand(
+            Scene: "draw",
+            Cur: 101,
+            MinScore: 8,
+            SpinCount: 5,
+            Opt: new(true, true, false),
+            Evt: null);
+
+        var state1 = await f.Portal.UpdateSyncStateAsync(contestId, cmd1);
+        Assert.Equal(1, state1.Seq);
+        Assert.Equal("draw", state1.Scene);
+        Assert.Equal(101, state1.Cur);
+        Assert.Equal(8, state1.MinScore);
+        Assert.Equal(5, state1.SpinCount);
+        Assert.NotNull(state1.Opt);
+        Assert.True(state1.Opt!.ShowLiveBadge);
+
+        // Cập nhật lệnh sync thứ hai (đổi sang scene honor và bắn pháo hoa)
+        var cmd2 = new PortalDrawSyncCommand(
+            Scene: "honor",
+            Cur: 101,
+            MinScore: 8,
+            SpinCount: 1,
+            Opt: state1.Opt,
+            Evt: null);
+
+        var state2 = await f.Portal.UpdateSyncStateAsync(contestId, cmd2);
+        Assert.Equal(2, state2.Seq);
+        Assert.Equal("honor", state2.Scene);
+
+        // GetSyncStateAsync trả về đúng bản ghi mới nhất
+        var retrieved = await f.Portal.GetSyncStateAsync(contestId);
+        Assert.Equal(2, retrieved.Seq);
+        Assert.Equal("honor", retrieved.Scene);
+    }
+
+    [Fact]
+    public async Task SyncState_StagePing_MaintainsConnectedState()
+    {
+        await using var f = await Fixture.Create();
+        long contestId = 67890;
+
+        var beforePing = await f.Portal.GetSyncStateAsync(contestId);
+        Assert.False(beforePing.StageConnected);
+
+        await f.Portal.PingStageAsync(contestId);
+
+        var afterPing = await f.Portal.GetSyncStateAsync(contestId);
+        Assert.True(afterPing.StageConnected);
     }
 
     private sealed class FixedTime(DateTime utc) : TimeProvider

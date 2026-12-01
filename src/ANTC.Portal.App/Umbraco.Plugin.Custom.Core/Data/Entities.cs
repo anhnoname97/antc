@@ -107,6 +107,18 @@ public class DrawWinner
     public string? CancelReasonCode { get; set; }
     public string? CancelReasonText { get; set; }
 
+    /// <summary>pending | verified | shipping | completed</summary>
+    public string FulfillmentStatus { get; set; } = "pending";
+    /// <summary>bank_transfer | postal | in_person | other</summary>
+    public string? DeliveryType { get; set; }
+    public string? TrackingCode { get; set; }
+    public string? RecipientAddress { get; set; }
+    public string? BankAccountInfo { get; set; }
+    public string? FulfillmentNotes { get; set; }
+    public DateTime? FulfilledAt { get; set; }
+    public string? FulfilledBy { get; set; }
+    public DateTime? FulfillmentUpdatedAt { get; set; }
+
     public Draw? Draw { get; set; }
 }
 

@@ -181,7 +181,7 @@ public sealed partial class ContestAdminService(AppDbContext db, TimeProvider ti
         string? search, int page, int pageSize, CancellationToken ct)
     {
         (page, pageSize) = NormalizePaging(page, pageSize);
-        IQueryable<Draw> query = db.Draws.AsNoTracking().Include(x => x.Contest);
+        IQueryable<Draw> query = db.Draws.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(search))
         {
             string term = search.Trim().ToLower();
@@ -193,14 +193,33 @@ public sealed partial class ContestAdminService(AppDbContext db, TimeProvider ti
         }
 
         int total = await query.CountAsync(ct);
-        List<Draw> draws = await query.Include(x => x.Winners).AsSplitQuery().OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
-            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return Page(draws.Select(MapDraw).ToList(), page, pageSize, total);
+        var rows = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(x => new DrawRow(
+                x.Id, x.CreatedAt, x.CreatedBy, x.MinScore, x.WinnersRequested, x.EligibleCount,
+                x.ExcludePrevious, x.Note, x.ContestId, x.Contest != null ? x.Contest.Name : null,
+                x.EligibleSnapshotJson != null,
+                x.EligibleSnapshotJson != null && EF.Functions.Like(x.EligibleSnapshotJson, "%\"Phone\":\"\"%"),
+                x.PrizeId, x.PrizeCode, x.PrizeName,
+                x.Winners.OrderBy(w => w.Rank).Select(w => new DrawWinnerRow(
+                    w.Rank, w.EntryId, w.Code, w.FullName, w.Phone, w.Score,
+                    w.CancelledAt, w.CancelledBy, w.CancelReasonCode, w.CancelReasonText)).ToList())).ToListAsync(ct);
+
+        return Page(rows.Select(MapDrawRow).ToList(), page, pageSize, total);
     }
 
     public async Task<DrawAdminDto?> GetDrawAsync(long id, CancellationToken ct) =>
-        await db.Draws.AsNoTracking().Include(x => x.Winners).Include(x => x.Contest).AsSplitQuery()
-            .SingleOrDefaultAsync(x => x.Id == id, ct) is { } draw ? MapDraw(draw) : null;
+        await db.Draws.AsNoTracking().Where(x => x.Id == id)
+            .Select(x => new DrawRow(
+                x.Id, x.CreatedAt, x.CreatedBy, x.MinScore, x.WinnersRequested, x.EligibleCount,
+                x.ExcludePrevious, x.Note, x.ContestId, x.Contest != null ? x.Contest.Name : null,
+                x.EligibleSnapshotJson != null,
+                x.EligibleSnapshotJson != null && EF.Functions.Like(x.EligibleSnapshotJson, "%\"Phone\":\"\"%"),
+                x.PrizeId, x.PrizeCode, x.PrizeName,
+                x.Winners.OrderBy(w => w.Rank).Select(w => new DrawWinnerRow(
+                    w.Rank, w.EntryId, w.Code, w.FullName, w.Phone, w.Score,
+                    w.CancelledAt, w.CancelledBy, w.CancelReasonCode, w.CancelReasonText)).ToList())).SingleOrDefaultAsync(ct) is { } row
+            ? MapDrawRow(row) : null;
 
     public Task<DrawAdminDto?> UpdateDrawAsync(long id, SaveDrawRequest request, CancellationToken ct) =>
         throw new ContestAdminConflictException("DRAW_IMMUTABLE", "Lần quay đã lưu không được sửa. Hãy tạo lần quay mới.");
@@ -369,6 +388,27 @@ public sealed partial class ContestAdminService(AppDbContext db, TimeProvider ti
     private static ContestEntryAdminDto MapEntry(Entry x) => new(
         x.Id, x.Code, x.Mode, x.FullName, x.Phone, x.Org, x.Status, x.Answered,
         x.Score, x.TotalQuestions, x.AttemptNo, x.CreatedAt, x.SubmittedAt, x.ContestId, x.Contest?.Name);
+
+    private sealed record DrawRow(
+        long Id, DateTime CreatedAt, string CreatedBy, int MinScore, int WinnersRequested,
+        int EligibleCount, bool ExcludePrevious, string? Note, long? ContestId, string? ContestName,
+        bool HasEligibleSnapshot, bool EligibleSnapshotRedacted,
+        long? PrizeId, string? PrizeCode, string? PrizeName,
+        List<DrawWinnerRow> Winners);
+
+    private sealed record DrawWinnerRow(
+        int Rank, long? EntryId, string Code, string FullName, string Phone, int Score,
+        DateTime? CancelledAt, string? CancelledBy, string? CancelReasonCode, string? CancelReasonText);
+
+    private static DrawAdminDto MapDrawRow(DrawRow x) => new(
+        x.Id, AsUtc(x.CreatedAt), x.CreatedBy, x.MinScore, x.WinnersRequested, x.EligibleCount,
+        x.ExcludePrevious, x.Note,
+        x.Winners.Select(w => new DrawWinnerAdminDto(
+            w.Rank, w.EntryId, w.Code, w.FullName, w.Phone, w.Score,
+            w.CancelledAt is { } cancelledAt ? AsUtc(cancelledAt) : null,
+            w.CancelledBy, w.CancelReasonCode, w.CancelReasonText)).ToList(),
+        x.ContestId, x.ContestName, x.HasEligibleSnapshot, x.EligibleSnapshotRedacted,
+        x.PrizeId, x.PrizeCode, x.PrizeName);
 
     private static DrawAdminDto MapDraw(Draw x) => new(
         x.Id, AsUtc(x.CreatedAt), x.CreatedBy, x.MinScore, x.WinnersRequested, x.EligibleCount,

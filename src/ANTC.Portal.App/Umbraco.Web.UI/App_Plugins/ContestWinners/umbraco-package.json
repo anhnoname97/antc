@@ -1,0 +1,39 @@
+{
+  "$schema": "../../umbraco-package-schema.json",
+  "name": "ANTC Contest Winners Management",
+  "version": "1.15.13",
+  "allowPublicAccess": true,
+  "extensions": [
+    {
+      "type": "menuItem",
+      "kind": "link",
+      "alias": "Antc.MenuItem.ContestManagement.Winners",
+      "name": "Contest Winners Menu Item",
+      "weight": 600,
+      "meta": {
+        "label": "Trao thưởng",
+        "icon": "icon-award",
+        "menus": [
+          "Antc.Menu.ContestManagement"
+        ],
+        "href": "section/contest-management/winners"
+      }
+    },
+    {
+      "type": "sectionRoute",
+      "alias": "Antc.SectionRoute.ContestManagement.Winners",
+      "name": "Contest Winners Route",
+      "elementName": "antc-contest-winners-view",
+      "element": "/App_Plugins/ContestWinners/contest-winners-view.js?v=1.15.13",
+      "meta": {
+        "path": "winners"
+      },
+      "conditions": [
+        {
+          "alias": "Umb.Condition.SectionAlias",
+          "match": "Antc.Section.ContestManagement"
+        }
+      ]
+    }
+  ]
+}

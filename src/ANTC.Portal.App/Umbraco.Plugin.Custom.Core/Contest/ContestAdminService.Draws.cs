@@ -10,6 +10,10 @@ namespace Umbraco.Plugin.Custom.Core.Contest;
 public sealed partial class ContestAdminService
 {
     private static readonly Regex DrawPhone = new("\\A0[0-9]{9}\\z", RegexOptions.Compiled);
+    private static readonly JsonSerializerOptions SnapshotJsonOptions = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private async Task<List<DrawCandidateSnapshot>> DrawCandidatesAsync(long contestId, bool excludePrevious, CancellationToken ct)
     {
@@ -20,7 +24,7 @@ public sealed partial class ContestAdminService
             ? (await db.DrawWinners.AsNoTracking().Where(w => w.Draw!.ContestId == contestId).Select(w => w.Phone).Distinct().ToListAsync(ct)).ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
         var entries = await db.Entries.AsNoTracking()
-            .Where(e => e.ContestId == contestId && e.Status == EntryStatuses.Submitted && e.Phone != null && e.Score != null)
+            .Where(e => e.ContestId == contestId && e.Status == EntryStatuses.Submitted && e.Mode == EntryModes.Named && e.Phone != null && e.Score != null)
             .Select(e => new DrawCandidateSnapshot(e.Id, e.Code, e.FullName ?? "", e.Phone!, e.Score!.Value, e.SubmittedAt)).ToListAsync(ct);
         return entries.Where(e => DrawPhone.IsMatch(e.Phone) && !previous.Contains(e.Phone))
             .GroupBy(e => e.Phone, StringComparer.Ordinal)
@@ -86,7 +90,7 @@ public sealed partial class ContestAdminService
             ContestId = request.ContestId, CreatedAt = UtcNow(), CreatedBy = NormalizeActor(actor),
             MinScore = request.MinScore, WinnersRequested = request.WinnersRequested, EligibleCount = candidates.Count,
             ExcludePrevious = request.ExcludePrevious, Note = NullIfEmpty(request.Note), RequestId = request.RequestId,
-            EligibleSnapshotJson = JsonSerializer.Serialize(candidates),
+            EligibleSnapshotJson = JsonSerializer.Serialize(candidates, SnapshotJsonOptions),
             PrizeId = prize.PrizeId, PrizeCode = prize.Code, PrizeName = prize.Name,
         };
         foreach (var person in CryptographicLottery.Select(candidates, request.WinnersRequested))
@@ -112,9 +116,8 @@ public sealed partial class ContestAdminService
     {
         var draw = await db.Draws.AsNoTracking().Include(d => d.Winners).SingleOrDefaultAsync(d => d.Id == id, ct);
         if (draw is null) return null;
-        var submitted = draw.EligibleSnapshotJson is null ? new Dictionary<long, DateTime?>()
-            : (JsonSerializer.Deserialize<List<DrawCandidateSnapshot>>(draw.EligibleSnapshotJson) ?? [])
-                .ToDictionary(p => p.EntryId, p => p.SubmittedAt);
+        var entryIds = draw.Winners.Where(w => w.EntryId.HasValue).Select(w => w.EntryId!.Value).ToList();
+        var submitted = ExtractSubmittedAtMap(draw.EligibleSnapshotJson, entryIds);
         return draw.Winners.OrderBy(w => w.Rank)
             .Select(w => new DrawWinnerExportRow(w.Code, w.FullName, w.Phone, w.Score,
                 w.EntryId is { } entryId ? submitted.GetValueOrDefault(entryId) : null,
@@ -127,9 +130,8 @@ public sealed partial class ContestAdminService
         if (draw is null) return null;
         if (winners)
         {
-            var submitted = draw.EligibleSnapshotJson is null ? new Dictionary<long, DateTime?>()
-                : (JsonSerializer.Deserialize<List<DrawCandidateSnapshot>>(draw.EligibleSnapshotJson) ?? [])
-                    .ToDictionary(p => p.EntryId, p => p.SubmittedAt);
+            var entryIds = draw.Winners.Where(w => w.EntryId.HasValue).Select(w => w.EntryId!.Value).ToList();
+            var submitted = ExtractSubmittedAtMap(draw.EligibleSnapshotJson, entryIds);
             return draw.Winners.OrderBy(w => w.Rank)
                 .Select(w => new DrawCandidateSnapshot(w.EntryId ?? 0, w.Code, w.FullName, w.Phone, w.Score,
                     w.EntryId is { } entryId ? submitted.GetValueOrDefault(entryId) : null)).ToList();
@@ -138,5 +140,39 @@ public sealed partial class ContestAdminService
             throw new ContestAdminConflictException("DRAW_SNAPSHOT_UNAVAILABLE", "Lần quay cũ chưa lưu danh sách đủ điều kiện; không thể dựng lại chính xác từ dữ liệu hiện tại.");
         return JsonSerializer.Deserialize<List<DrawCandidateSnapshot>>(draw.EligibleSnapshotJson)
             ?? throw new InvalidOperationException("DRAW_SNAPSHOT_INVALID");
+    }
+
+    internal static Dictionary<long, DateTime?> ExtractSubmittedAtMap(string? snapshotJson, IReadOnlyCollection<long> targetEntryIds)
+    {
+        var submitted = new Dictionary<long, DateTime?>();
+        if (string.IsNullOrWhiteSpace(snapshotJson) || targetEntryIds.Count == 0) return submitted;
+
+        var targetSet = new HashSet<long>(targetEntryIds);
+        try
+        {
+            using var doc = JsonDocument.Parse(snapshotJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return submitted;
+
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.TryGetProperty("EntryId", out var idProp) || item.TryGetProperty("entryId", out idProp))
+                {
+                    if (idProp.TryGetInt64(out long entryId) && targetSet.Remove(entryId))
+                    {
+                        DateTime? at = null;
+                        if ((item.TryGetProperty("SubmittedAt", out var atProp) || item.TryGetProperty("submittedAt", out atProp))
+                            && atProp.ValueKind == JsonValueKind.String
+                            && atProp.TryGetDateTime(out var dt))
+                        {
+                            at = AsUtc(dt);
+                        }
+                        submitted[entryId] = at;
+                        if (targetSet.Count == 0) break;
+                    }
+                }
+            }
+        }
+        catch (JsonException) { }
+        return submitted;
     }
 }

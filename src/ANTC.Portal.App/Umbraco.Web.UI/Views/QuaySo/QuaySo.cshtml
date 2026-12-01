@@ -12,6 +12,7 @@
 <span class="conn" id="conn"><i></i><span id="connT">Chưa mở màn hình trình chiếu</span></span>
 <span class="r">
 <button class="tb pri" id="bOpen" type="button">Mở màn hình trình chiếu ↗</button>
+<button class="tb" id="bFireworks" type="button" title="Bắn pháo hoa ăn mừng trên màn hình trình chiếu">Bắn pháo hoa 🎉</button>
 <button class="tb" id="bPrint" type="button">In biên bản</button>
 <a class="tb" href="/quay-so">Thoát ✕</a>
 </span>
@@ -20,6 +21,15 @@
 <div class="col">
 <section class="card"><h2>Đang phát trên màn hình lớn <span>Xem trước, giống hệt màn hình trình chiếu</span></h2>
 <div class="preview" id="preview"></div>
+<div class="spin-qty-box" id="spinQtyBox" hidden>
+  <span class="spin-qty-lb">Quay trong lượt này:</span>
+  <div class="spin-qty-btns" id="spinQtyBtns" role="group" aria-label="Số người quay">
+    <button class="tb sm active" type="button" data-qty="1">1 người</button>
+    <button class="tb sm" type="button" data-qty="5" id="btnQty5">5 người</button>
+    <button class="tb sm" type="button" data-qty="10" id="btnQty10">10 người</button>
+    <button class="tb sm" type="button" data-qty="all" id="btnQtyAll">Tất cả</button>
+  </div>
+</div>
 <button class="go" id="go" type="button" disabled>QUAY<small id="goSub">Đang tải dữ liệu…</small></button>
 <div class="spin-msg" id="spinMsg" role="alert" hidden>
 <span id="spinMsgT"></span>
@@ -31,11 +41,12 @@
 <button class="sc" type="button" data-scene="idle"><b>1 · Màn chờ</b>Giới thiệu, số liệu, mã kiểm chứng</button>
 <button class="sc" type="button" data-scene="draw"><b>2 · Quay số</b>Ô số và người trúng</button>
 <button class="sc" type="button" data-scene="summary"><b>3 · Bảng kết quả</b>Toàn bộ người trúng</button>
+<button class="sc" type="button" data-scene="honor"><b>4 · Vinh danh 🏆</b>Màn hình tổng kết trao giải</button>
 </div>
-<p class="hint">Phím tắt: <kbd>Space</kbd> quay · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> đổi cảnh · <kbd>←</kbd><kbd>→</kbd> đổi giải. Phím tắt cũng dùng được ngay trên màn hình trình chiếu (dùng một máy).</p>
+<p class="hint">Phím tắt: <kbd>Space</kbd> quay · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> đổi cảnh · <kbd>P</kbd> pháo hoa · <kbd>←</kbd><kbd>→</kbd> đổi giải. Phím tắt cũng dùng được ngay trên màn hình trình chiếu (dùng một máy).</p>
 </section>
 <section class="card"><h2>Danh sách người trúng <span>Số điện thoại đã được che</span></h2>
-<div class="tblwrap"><table class="tbl"><thead><tr><th>Giờ</th><th>Giải</th><th>Mã</th><th>Người trúng</th><th><span class="sr">Thao tác</span></th></tr></thead><tbody id="tb"></tbody></table></div>
+<div class="tblwrap"><table class="tbl"><thead><tr><th>#</th><th>Giờ</th><th>Giải</th><th>Mã dự thi</th><th>Người trúng</th><th><span class="sr">Thao tác</span></th></tr></thead><tbody id="tb"></tbody></table></div>
 </section>
 </div>
 <div class="col">
@@ -50,7 +61,26 @@
 <label for="minScore">Ngưỡng điểm<small id="minScoreHint">Chỉ sửa được khi chưa có người trúng</small></label>
 <input class="num" id="minScore" type="number" min="0" step="1" inputmode="numeric" disabled>
 </div>
-<p class="proof proof-mt">Mã kiểm chứng (SHA-256 danh sách mã dự thi đạt ngưỡng): <code class="hashT">…</code></p>
+<div class="proof proof-mt">
+  <div class="hash-row">
+    <span>Mã kiểm chứng (SHA-256):</span>
+    <button class="tb sm" id="bCopyHash" type="button" title="Sao chép chuỗi mã kiểm chứng SHA-256">Sao chép</button>
+  </div>
+  <code class="hashT" id="hashText">…</code>
+  <span class="hash-copy-status" id="hashCopyStatus" hidden>Đã sao chép!</span>
+</div>
+<details class="criteria-box" open>
+  <summary><b>Tiêu chí lọc & Quy tắc quay số minh bạch</b></summary>
+  <ul>
+    <li><b>Đối tượng:</b> Thí sinh có danh tính (Named), số điện thoại hợp lệ (0xxxxxxxxx).</li>
+    <li><b>Thời hạn nộp:</b> Đã nộp bài trước thời điểm đóng cuộc thi (kể cả thời gian gia hạn).</li>
+    <li><b>Quy tắc gộp:</b> 1 số điện thoại = 1 bài thi có điểm cao nhất (ưu tiên nộp sớm nếu bằng điểm).</li>
+    <li><b>Ngưỡng điểm:</b> Đạt từ <span class="critMinScore">…</span> điểm trở lên.</li>
+    <li><b>Loại trừ:</b> Tự động loại trừ người đã trúng giải các đợt trước trong cùng cuộc thi.</li>
+    <li><b>Thuật toán:</b> Mật mã học ngẫu nhiên Fisher–Yates CSPRNG (không lặp, công bằng tuyệt đối).</li>
+    <li><b>Mã băm SHA-256:</b> Tính từ danh sách mã dự thi đạt điều kiện (sắp xếp alphabet) để đối soát tính toàn vẹn.</li>
+  </ul>
+</details>
 </section>
 <section class="card"><h2>Hiển thị</h2>
 <div class="opts">
@@ -61,7 +91,7 @@
 </section>
 </div>
 </div>
-<p class="note">Màn hình trình chiếu nhận lệnh từ bảng điều khiển này khi cả hai mở trên cùng một máy, cùng trình duyệt. Mỗi lần bấm QUAY tạo một lần quay thật, hiện trong tab Lần quay số của backoffice. Hủy một kết quả thì người đó bị gạch trong biên bản kèm lý do, suất giải được quay lại cho người khác.</p>
+<p class="note">Màn hình trình chiếu nhận lệnh từ bảng điều khiển này theo thời gian thực (qua mạng LAN/Internet hoặc cùng một máy). Mỗi lần bấm QUAY tạo một lần quay thật, hiện trong tab Lần quay số của backoffice. Hủy một kết quả thì người đó bị gạch trong biên bản kèm lý do, suất giải được quay lại cho người khác.</p>
 </div>
 @await Html.PartialAsync("~/Views/QuaySo/_Stage.cshtml")
 @* Hop xac nhan huy ket qua theo ban dung v2; gui POST .../winners/{drawId}/{rank}/cancel *@
@@ -75,6 +105,28 @@
 <p class="dlg-err" id="dlgErr" role="alert" hidden></p>
 <div class="row"><button class="btn ghost" value="cancel" formnovalidate>Giữ kết quả</button><button class="btn amber" id="dlgOk" value="ok">Hủy kết quả</button></div>
 </form></dialog>
+<dialog id="dlgAudit" class="qs-dlg-audit">
+  <div class="dlg-audit-content">
+    <h3>Thông tin kiểm toán lượt quay</h3>
+    <dl class="audit-dl">
+      <dt>Lượt quay (STT):</dt><dd id="audTurn">--</dd>
+      <dt>Mã lần quay (ID):</dt><dd id="audDrawId">--</dd>
+      <dt>Thời điểm quay:</dt><dd id="audCreatedAt">--</dd>
+      <dt>Giải thưởng:</dt><dd id="audPrize">--</dd>
+      <dt>Mã dự thi:</dt><dd id="audCode">--</dd>
+      <dt>Người trúng:</dt><dd id="audWinner">--</dd>
+      <dt>Điểm số:</dt><dd id="audScore">--</dd>
+      <dt>Thuật toán:</dt><dd id="audAlgo">Fisher–Yates CSPRNG (Mật mã ngẫu nhiên)</dd>
+      <dt>Trạng thái:</dt><dd id="audStatus">--</dd>
+      <div id="audCancelWrap" hidden>
+        <dt>Thời điểm hủy:</dt><dd id="audCancelledAt">--</dd>
+        <dt>Người hủy:</dt><dd id="audCancelledBy">--</dd>
+        <dt>Lý do hủy:</dt><dd id="audCancelReason">--</dd>
+      </div>
+    </dl>
+    <div class="row"><button class="btn ghost" id="bCloseAudit" type="button">Đóng</button></div>
+  </div>
+</dialog>
 <div id="print" class="print-area"></div>
 @section Scripts {
     <script src="~/assets/js/quay-so.js" asp-append-version="true"></script>

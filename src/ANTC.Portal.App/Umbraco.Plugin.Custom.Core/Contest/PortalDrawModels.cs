@@ -58,10 +58,34 @@ public sealed record PortalDrawDetail(
 /// <summary>Tuy chon hien thi man hinh quay so cua mot cuoc thi.</summary>
 public sealed record PortalDrawDisplay(bool ShowLiveBadge, bool ShowAntiScamTicker, bool TransparentBackground);
 
-public sealed record PortalDrawSpinPerson(string Code, string Name, string Phone, int Score);
+public sealed record PortalDrawSpinPerson(string Code, string Name, string Phone, int Score, int Rank = 1);
 
 public sealed record PortalDrawSpinResult(
-    long DrawId, DateTime CreatedAt, PortalDrawPrize Prize, PortalDrawSpinPerson Winner, int RemainingInPool);
+    long DrawId,
+    DateTime CreatedAt,
+    PortalDrawPrize Prize,
+    PortalDrawSpinPerson Winner,
+    int RemainingInPool,
+    IReadOnlyList<PortalDrawSpinPerson>? Winners = null);
+
+public sealed record PortalDrawSyncState(
+    long Seq,
+    string Scene,
+    long? Cur,
+    int? MinScore,
+    int? SpinCount,
+    PortalDrawDisplay? Opt,
+    object? Evt,
+    bool StageConnected,
+    DateTime UpdatedAt);
+
+public sealed record PortalDrawSyncCommand(
+    string? Scene,
+    long? Cur,
+    int? MinScore,
+    int? SpinCount,
+    PortalDrawDisplay? Opt,
+    object? Evt);
 
 public sealed class PortalDrawContestNotFoundException() : Exception("Không tìm thấy cuộc thi.")
 {

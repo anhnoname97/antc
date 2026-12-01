@@ -1,5 +1,6 @@
 <template id="stageTpl">
 <div class="stage">
+<canvas class="st-canvas" id="stCanvas" width="1920" height="1080" aria-hidden="true"></canvas>
 <svg class="st-drum" viewBox="-500 -500 1000 1000" aria-hidden="true"></svg>
 <div class="st-top">
 <span class="st-logo"><i><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 19.5 5.6v6.1c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V5.6z"/><path d="m8.7 12 2.3 2.3 4.3-4.6"/></svg></i><span><b>antoantaichinh.vn</b><small>QUAY SỐ TRÚNG THƯỞNG</small></span></span>
@@ -33,6 +34,15 @@
 <div class="sum-grid"></div>
 </section>
 
+<section class="scene honor">
+<p class="eb">Lễ tổng kết & trao thưởng</p>
+<h1 class="honor-title">VINH DANH NGƯỜI TRÚNG GIẢI<br><em class="cName"></em></h1>
+<div class="grand-stage">
+  <div class="grand-champion" id="grandChampion"></div>
+  <div class="grand-others" id="grandOthers"></div>
+</div>
+</section>
+
 <footer class="ticker">
 <span class="shield"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4.5 4.5L19 7"/></svg></span>
 <div class="tk">
@@ -42,6 +52,6 @@
 <p><b>Kết quả chính thức</b>chỉ công bố trên antoantaichinh.vn</p>
 </div>
 </footer>
-<div class="keys"><p><b>Space</b>Quay</p><p><b>1 · 2 · 3</b>Màn chờ · Quay số · Kết quả</p><p><b>← →</b>Đổi giải</p><p><b>F</b>Toàn màn hình</p><p><b>?</b>Ẩn bảng này</p></div>
+<div class="keys"><p><b>Space</b>Quay</p><p><b>1 · 2 · 3 · 4</b>Màn chờ · Quay số · Kết quả · Vinh danh</p><p><b>P</b>Pháo hoa</p><p><b>← →</b>Đổi giải</p><p><b>F</b>Toàn màn hình</p><p><b>?</b>Ẩn bảng này</p></div>
 </div>
 </template>

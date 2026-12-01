@@ -43,9 +43,28 @@ public sealed class PortalDrawService(AppDbContext db, IContestAdminService admi
         // Nguong goi y tinh tren toan bo nguoi du thi (khong loai nguoi da trung) de khong tut sau moi luot quay.
         var everyone = await admin.EligibleCandidatesAsync(contestId, 0, false, ct);
         int suggested = everyone.Count == 0 ? 0 : everyone.Max(e => e.Score);
-        // Cuoc thi da co luot quay thi nguong bi chot theo luot quay; tham so minScore tren query bi bo qua.
+        // Cuoc thi da co luot quay thi nguong bi chot theo luot quay; tham so minScore tren query bi bo qua tru khi tap diem cu da het nguoi.
         var (locked, warning) = await LockedThresholdAsync(contestId, ct);
-        int applied = locked ?? minScore ?? suggested;
+        int remainingAtLocked = locked is null ? 0 : (await admin.EligibleCandidatesAsync(contestId, locked.Value, true, ct)).Count;
+        bool canLower = locked is not null && remainingAtLocked == 0 && prizes.Any(p => p.Remaining > 0);
+
+        int applied;
+        bool isLocked;
+        if (canLower && minScore is not null && minScore < locked!.Value)
+        {
+            applied = minScore.Value;
+            warning = $"Tập người đủ điều kiện ở ngưỡng {locked} điểm đã hết; đang hạ ngưỡng xuống {applied} điểm để tiếp tục quay.";
+            isLocked = false;
+        }
+        else
+        {
+            applied = locked ?? minScore ?? suggested;
+            isLocked = locked is not null && !canLower;
+            if (canLower && applied == locked)
+            {
+                warning = $"Tập người đủ điều kiện ở ngưỡng {locked} điểm đã hết ({remainingAtLocked} người còn lại). Hãy hạ ngưỡng điểm để tiếp tục quay {prizes.Sum(p => p.Remaining)} suất giải còn lại.";
+            }
+        }
         var qualified = everyone.Where(e => e.Score >= applied).ToList();
         int remaining = (await admin.EligibleCandidatesAsync(contestId, applied, true, ct)).Count;
         var topics = await db.ContestTopics.AsNoTracking().Where(t => t.ContestId == contestId)
@@ -53,7 +72,7 @@ public sealed class PortalDrawService(AppDbContext db, IContestAdminService admi
         return new(new(contest.Id, contest.Name, Utc(contest.StartAt), Utc(contest.EndAt), topics),
             prizes.Select(MapPrize).ToList(), suggested, applied, everyone.Count, qualified.Count, remaining,
             ListHash(qualified.Select(e => e.Code)), await WinnersAsync(contestId, ct), await ReadDisplayAsync(contestId, ct),
-            locked is not null, warning);
+            isLocked, warning);
     }
 
     /// <summary>
@@ -101,23 +120,36 @@ public sealed class PortalDrawService(AppDbContext db, IContestAdminService admi
         return row is null ? new(true, true, false) : new(row.ShowLiveBadge, row.ShowAntiScamTicker, row.TransparentBackground);
     }
 
-    public async Task<PortalDrawSpinResult> SpinAsync(long contestId, long prizeId, int minScore, Guid requestId, string actor, CancellationToken ct)
+    public async Task<PortalDrawSpinResult> SpinAsync(long contestId, long prizeId, int minScore, Guid requestId, string actor, CancellationToken ct) =>
+        await SpinAsync(contestId, prizeId, minScore, 1, requestId, actor, ct);
+
+    public async Task<PortalDrawSpinResult> SpinAsync(long contestId, long prizeId, int minScore, int count, Guid requestId, string actor, CancellationToken ct)
     {
+        if (count < 1)
+            throw new ContestAdminValidationException(new Dictionary<string, string> { ["count"] = "Số lượng người quay phải từ 1 trở lên." });
         await RequireFinishedAsync(contestId, ct);
         // Thu lai cung requestId thi de CreateDrawAsync tra ket qua cu, khong kiem tra nguong.
         bool retry = await db.Draws.AsNoTracking().AnyAsync(d => d.RequestId == requestId, ct);
         if (!retry && (await LockedThresholdAsync(contestId, ct)).MinScore is { } locked && locked != minScore)
-            throw new ContestAdminValidationException(new Dictionary<string, string>
+        {
+            int remainingAtLocked = (await admin.EligibleCandidatesAsync(contestId, locked, true, ct)).Count;
+            if (remainingAtLocked > 0 || minScore > locked)
             {
-                ["minScore"] = $"Cuộc thi đã quay với ngưỡng {locked} điểm; các lượt quay sau phải dùng đúng ngưỡng này.",
-            });
+                throw new ContestAdminValidationException(new Dictionary<string, string>
+                {
+                    ["minScore"] = remainingAtLocked > 0
+                        ? $"Cuộc thi đã quay với ngưỡng {locked} điểm và vẫn còn {remainingAtLocked} người đủ điều kiện; các lượt quay sau phải dùng đúng ngưỡng này."
+                        : $"Ngưỡng điểm mới ({minScore} điểm) không được cao hơn ngưỡng đã chốt ({locked} điểm).",
+                });
+            }
+        }
         DrawAdminDto draw = await admin.CreateDrawAsync(
-            new SaveDrawRequest(minScore, 1, ExcludePrevious: true, Note: SpinNote, ContestId: contestId, RequestId: requestId, PrizeId: prizeId), actor, ct);
+            new SaveDrawRequest(minScore, count, ExcludePrevious: true, Note: SpinNote, ContestId: contestId, RequestId: requestId, PrizeId: prizeId), actor, ct);
         var prize = (await admin.ContestPrizesAsync(contestId, ct)).Single(p => p.PrizeId == prizeId);
-        DrawWinnerAdminDto winner = draw.Winners.Single();
+        var winners = draw.Winners.OrderBy(w => w.Rank).Select(w => new PortalDrawSpinPerson(
+            w.Code, ContestResultsService.MaskName(w.FullName), ContestResultsService.MaskPhone(w.Phone), w.Score, w.Rank)).ToList();
         int remaining = (await admin.EligibleCandidatesAsync(contestId, minScore, true, ct)).Count;
-        return new(draw.Id, draw.CreatedAt, MapPrize(prize),
-            new(winner.Code, ContestResultsService.MaskName(winner.FullName), ContestResultsService.MaskPhone(winner.Phone), winner.Score), remaining);
+        return new(draw.Id, draw.CreatedAt, MapPrize(prize), winners[0], remaining, winners);
     }
 
     /// <summary>Huy mot ket qua trung co ly do: tra suat giai, ghi audit cung transaction. Nguoi bi huy van bi loai khoi cac lan quay sau.</summary>
@@ -190,4 +222,71 @@ public sealed class PortalDrawService(AppDbContext db, IContestAdminService admi
     private static PortalDrawPrize MapPrize(ContestPrizeDto p) => new(p.PrizeId, p.Code, p.Name, p.Quantity, p.Awarded, p.Remaining, p.IsActive, p.SortOrder);
 
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+    /* ---------- Dong bo trang thai tu xa (Task 3.1) ---------- */
+    private sealed class ContestSyncEntry
+    {
+        public long Seq;
+        public string Scene = "idle";
+        public long? Cur;
+        public int? MinScore;
+        public int? SpinCount = 1;
+        public PortalDrawDisplay? Opt;
+        public object? Evt;
+        public DateTime UpdatedAt;
+        public DateTime LastStagePing;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, ContestSyncEntry> SyncStore = new();
+
+    public Task<PortalDrawSyncState> GetSyncStateAsync(long contestId, CancellationToken ct = default)
+    {
+        var entry = SyncStore.GetOrAdd(contestId, _ => new ContestSyncEntry
+        {
+            Seq = 0,
+            UpdatedAt = timeProvider.GetUtcNow().UtcDateTime,
+            LastStagePing = DateTime.MinValue,
+        });
+        bool connected = (timeProvider.GetUtcNow().UtcDateTime - entry.LastStagePing).TotalSeconds < 4.0;
+        return Task.FromResult(new PortalDrawSyncState(
+            entry.Seq, entry.Scene, entry.Cur, entry.MinScore, entry.SpinCount,
+            entry.Opt, entry.Evt, connected, entry.UpdatedAt));
+    }
+
+    public Task<PortalDrawSyncState> UpdateSyncStateAsync(long contestId, PortalDrawSyncCommand cmd, string actor = "", CancellationToken ct = default)
+    {
+        var entry = SyncStore.GetOrAdd(contestId, _ => new ContestSyncEntry
+        {
+            Seq = 0,
+            UpdatedAt = timeProvider.GetUtcNow().UtcDateTime,
+            LastStagePing = DateTime.MinValue,
+        });
+        lock (entry)
+        {
+            entry.Seq++;
+            if (!string.IsNullOrWhiteSpace(cmd.Scene)) entry.Scene = cmd.Scene;
+            if (cmd.Cur.HasValue) entry.Cur = cmd.Cur;
+            if (cmd.MinScore.HasValue) entry.MinScore = cmd.MinScore;
+            if (cmd.SpinCount.HasValue) entry.SpinCount = cmd.SpinCount;
+            if (cmd.Opt is not null) entry.Opt = cmd.Opt;
+            entry.Evt = cmd.Evt;
+            entry.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
+        }
+        bool connected = (timeProvider.GetUtcNow().UtcDateTime - entry.LastStagePing).TotalSeconds < 4.0;
+        return Task.FromResult(new PortalDrawSyncState(
+            entry.Seq, entry.Scene, entry.Cur, entry.MinScore, entry.SpinCount,
+            entry.Opt, entry.Evt, connected, entry.UpdatedAt));
+    }
+
+    public Task PingStageAsync(long contestId, CancellationToken ct = default)
+    {
+        var entry = SyncStore.GetOrAdd(contestId, _ => new ContestSyncEntry
+        {
+            Seq = 0,
+            UpdatedAt = timeProvider.GetUtcNow().UtcDateTime,
+            LastStagePing = timeProvider.GetUtcNow().UtcDateTime,
+        });
+        entry.LastStagePing = timeProvider.GetUtcNow().UtcDateTime;
+        return Task.CompletedTask;
+    }
 }

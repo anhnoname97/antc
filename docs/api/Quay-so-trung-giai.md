@@ -58,13 +58,18 @@ API cho thành viên Ban tổ chức quay số, prefix `/api/v1/quay-so`, mã AP
 | GET | `/antiforgery` | `{ requestToken, headerName }` cho thao tác quay |
 | GET | `/contests` | Cuộc đã kết thúc, `EndAt` giảm dần: id, name, startAt, endAt (UTC), submittedCount, prizeQuantity, prizeAwarded, status |
 | GET | `/contests/{id}?minScore=` | Chi tiết: contest (id, name, startAt, endAt, topics), prizes, suggestedMinScore, minScore, participants, qualified, remainingInPool, listHash, winners |
-| POST | `/contests/{id}/spin` | `{ prizeId, minScore, requestId }`, cần header antiforgery → drawId, createdAt, prize, winner (code, name, phone đã che, score), remainingInPool |
+| POST | `/contests/{id}/spin` | `{ prizeId, minScore, requestId, count = 1 }`, cần header antiforgery → drawId, createdAt, prize, winner (code, name, phone đã che, score), remainingInPool, winners (mảng người trúng đầy đủ) |
+| GET | `/contests/{id}/sync` | Lấy trạng thái đồng bộ từ xa (seq, scene, cur, minScore, spinCount, opt, evt, stageConnected, updatedAt) |
+| POST | `/contests/{id}/sync` | Cập nhật lệnh đồng bộ từ xa giữa máy điều khiển BTC và màn hình LED sân khấu (cần header antiforgery) |
+| POST | `/contests/{id}/stage-ping` | Báo nhịp tim định kỳ (heartbeat) từ màn hình trình chiếu LED |
 
 - `status`: `chua-co-giai` (không có giải), `chua-quay` (chưa trao suất nào), `dang-quay`, `da-quay-xong` (đã trao đủ suất).
 - `suggestedMinScore` = điểm cao nhất trong toàn bộ người dự thi (không loại người đã trúng) nên ngưỡng không tụt sau mỗi lượt; `minScore` áp dụng = tham số nếu có, ngược lại bằng gợi ý. `participants` = số người sau khi gộp theo điện thoại; `qualified` = số người đạt ngưỡng (không loại người đã trúng); `remainingInPool` = số người đạt ngưỡng sau khi loại người đã trúng.
 - `listHash` = SHA-256 hex của danh sách mã dự thi `qualified`, sắp ordinal, nối bằng `\n`.
 - `winners`: mọi người trúng của cuộc, theo `Draw.CreatedAt` rồi `Rank`.
-- `spin` thiếu hoặc rỗng `requestId`: 400 `VALIDATION`. Thử lại cùng `requestId` trả đúng `drawId` cũ.
+- `spin`: thiếu hoặc rỗng `requestId`: 400 `VALIDATION`. Thử lại cùng `requestId` trả đúng `drawId` cũ. Hỗ trợ quay đơn (`count = 1`) hoặc quay nhóm/hàng loạt (`count > 1`) cho các giải có nhiều suất (như giải Ba, Khuyến khích). Danh sách kết quả trả về `winner` (người đầu tiên) và mảng `winners` đầy đủ.
+- `sync & stage-ping`: Cơ chế điều khiển từ xa qua mạng LAN/Internet. Màn hình trình chiếu gửi heartbeat mỗi 1s qua `/stage-ping` và cập nhật lệnh qua `/sync`. Bảng điều khiển BTC kiểm tra kết nối hiển thị đèn trạng thái xanh và có thể phát lệnh đổi cảnh/bắn pháo hoa từ xa.
+- `Màn hình vinh danh & Pháo hoa`: Màn hình tổng kết trao giải Grand Stage View (cảnh 4 `data-scene="honor"`, phím tắt `4`) với bục vinh danh giải cao nhất (`#grandChampion`) và bục các giải còn lại (`#grandOthers`). Hệ thống hạt pháo hoa/confetti Canvas 60 FPS siêu nhẹ tự động chúc mừng khi có người trúng giải, khi chuyển sang cảnh vinh danh, hoặc kích hoạt thủ công qua nút "Bắn pháo hoa 🎉" và phím tắt `P`.
 
 Lỗi dạng `{ "error": { "code", "message", "fields" } }`:
 

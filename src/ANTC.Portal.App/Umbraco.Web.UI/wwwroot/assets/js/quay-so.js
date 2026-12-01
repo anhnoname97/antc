@@ -76,15 +76,16 @@
   }
 
   /* ---------- trang thai dung chung giua hai cua so ---------- */
-  var S = { seq: 0, scene: 'idle', cur: null, minScore: null, opt: { live: false, ticker: true, transparent: false }, evt: null };
+  var S = { seq: 0, scene: 'idle', cur: null, minScore: null, spinCount: 1, opt: { live: false, ticker: true, transparent: false }, evt: null };
   function load() {
     try {
       var v = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (v && typeof v === 'object') {
         S.seq = v.seq || 0;
-        if (v.scene === 'idle' || v.scene === 'draw' || v.scene === 'summary') S.scene = v.scene;
+        if (v.scene === 'idle' || v.scene === 'draw' || v.scene === 'summary' || v.scene === 'honor') S.scene = v.scene;
         if (typeof v.cur === 'number') S.cur = v.cur;
         if (typeof v.minScore === 'number') S.minScore = v.minScore;
+        if (typeof v.spinCount === 'number') S.spinCount = v.spinCount;
         if (v.opt) S.opt = { live: !!v.opt.live, ticker: v.opt.ticker !== false, transparent: !!v.opt.transparent };
       }
     } catch (e) { /* bo qua */ }
@@ -101,13 +102,28 @@
     S.evt = evt || null;
     persist();
     if (bc) try { bc.postMessage(S); } catch (e) { /* bo qua */ }
+    send('/sync', 'POST', {
+      scene: S.scene,
+      cur: S.cur,
+      minScore: S.minScore,
+      spinCount: S.spinCount,
+      opt: S.opt,
+      evt: S.evt
+    }).catch(function () { /* bo qua loi ket noi ngam */ });
   }
   var pingSeen = 0;
   function receive(ns) {
     if (!ns || !ns.seq || ns.seq <= lastSeq) return;
     lastSeq = ns.seq;
     var evt = ns.evt;
-    S = ns;
+    S.seq = ns.seq;
+    if (ns.scene) S.scene = ns.scene;
+    if (typeof ns.cur === 'number') S.cur = ns.cur;
+    if (typeof ns.minScore === 'number') S.minScore = ns.minScore;
+    if (typeof ns.spinCount === 'number') S.spinCount = ns.spinCount;
+    if (ns.opt) S.opt = { live: !!ns.opt.live, ticker: ns.opt.ticker !== false, transparent: !!ns.opt.transparent };
+    S.evt = evt;
+    persist();
     applyAll(evt);
   }
   if (bc) bc.onmessage = function (m) {
@@ -207,6 +223,105 @@
     }
   }
 
+  /* ---------- Hieu ung phao hoa & confetti (Task 3.2) ---------- */
+  function FireworksCanvas(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+    this.particles = [];
+    this.running = false;
+    var self = this;
+
+    this.tick = function () {
+      if (!self.ctx || !self.particles.length) {
+        if (self.ctx) self.ctx.clearRect(0, 0, 1920, 1080);
+        self.running = false;
+        return;
+      }
+      self.ctx.clearRect(0, 0, 1920, 1080);
+      for (var i = self.particles.length - 1; i >= 0; i--) {
+        var p = self.particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += p.gravity;
+        p.vx *= p.friction;
+        p.vy *= p.friction;
+        p.alpha -= p.decay;
+        p.wobble += 0.1;
+        if (p.alpha <= 0 || p.y > 1100) {
+          self.particles.splice(i, 1);
+          continue;
+        }
+        self.ctx.save();
+        self.ctx.globalAlpha = Math.max(0, p.alpha);
+        self.ctx.fillStyle = p.color;
+        if (p.shape === 'rect') {
+          self.ctx.translate(p.x, p.y);
+          self.ctx.rotate(Math.sin(p.wobble));
+          self.ctx.fillRect(-p.size, -p.size / 2, p.size * 2, p.size);
+        } else {
+          self.ctx.beginPath();
+          self.ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          self.ctx.fill();
+        }
+        self.ctx.restore();
+      }
+      if (self.particles.length) {
+        requestAnimationFrame(self.tick);
+      } else {
+        self.running = false;
+      }
+    };
+  }
+  FireworksCanvas.prototype.burst = function (cx, cy, count) {
+    if (!this.ctx || R) return;
+    count = count || 60;
+    var colors = ['#FFE38A', '#FF4D4D', '#4ADE80', '#60A5FA', '#F472B6', '#FBBF24', '#FFFFFF'];
+    for (var i = 0; i < count; i++) {
+      var angle = Math.random() * Math.PI * 2;
+      var speed = 3 + Math.random() * 12;
+      var isConfetti = Math.random() > 0.4;
+      this.particles.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - (isConfetti ? 4 : 2),
+        color: colors[Math.floor(Math.random() * colors.length)],
+        size: isConfetti ? (5 + Math.random() * 6) : (2 + Math.random() * 3),
+        alpha: 1,
+        decay: 0.008 + Math.random() * 0.014,
+        gravity: isConfetti ? 0.15 : 0.22,
+        friction: 0.96,
+        wobble: Math.random() * 10,
+        shape: isConfetti ? 'rect' : 'circle'
+      });
+    }
+    if (!this.running) {
+      this.running = true;
+      requestAnimationFrame(this.tick);
+    }
+  };
+  FireworksCanvas.prototype.celebrate = function (durationMs) {
+    if (R) return;
+    var self = this;
+    durationMs = durationMs || 3000;
+    var end = Date.now() + durationMs;
+    function shot() {
+      self.burst(250 + Math.random() * 450, 250 + Math.random() * 300, 50);
+      self.burst(1200 + Math.random() * 450, 250 + Math.random() * 300, 50);
+      self.burst(960 + (Math.random() - 0.5) * 400, 180 + Math.random() * 250, 60);
+      if (Date.now() < end) {
+        setTimeout(shot, 400 + Math.random() * 200);
+      }
+    }
+    shot();
+  };
+
+  function triggerCelebration() {
+    stages.forEach(function (st) {
+      if (st.fireworks) st.fireworks.celebrate(3500);
+    });
+  }
+
   /* ---------- Stage (1920x1080, co gian bang transform) ---------- */
   function Stage(wrap, interactive) {
     var self = this;
@@ -215,6 +330,8 @@
     this.el = wrap.querySelector('.stage');
     this.busy = false;
     drum(this.el.querySelector('.st-drum'));
+    var cv = this.el.querySelector('.st-canvas');
+    this.fireworks = new FireworksCanvas(cv);
 
     var rs = this.el.querySelector('.reels');
     this.reels = [];
@@ -263,7 +380,10 @@
   };
   Stage.prototype.render = function () {
     var e = this.el;
-    ['idle', 'draw', 'summary'].forEach(function (s) { e.querySelector('.scene.' + s).classList.toggle('on', S.scene === s); });
+    ['idle', 'draw', 'summary', 'honor'].forEach(function (s) {
+      var sc = e.querySelector('.scene.' + s);
+      if (sc) sc.classList.toggle('on', S.scene === s);
+    });
     e.classList.toggle('show-live', !!S.opt.live);
     e.classList.toggle('hide-ticker', !S.opt.ticker);
     if (!D) return;
@@ -299,27 +419,86 @@
     }
 
     var grid = e.querySelector('.sum-grid');
-    clear(grid);
-    // Giai Khuyen khich nhan dien theo ten (khong khop ten thi dung so luong >= 6) va xep cuoi, chiem ca hang
-    function isKk(q) { var r = prizeRank(q); return r ? r === 4 : q.quantity >= 6; }
-    PRIZES.filter(function (q) { return !isKk(q); }).concat(PRIZES.filter(isKk)).forEach(function (q) {
-      var box = el('div', 'sg' + (isKk(q) ? ' kk' : ''));
-      var h3 = el('h3');
-      h3.appendChild(el('span', 'medal ' + medalClass(q.prizeId), medalText(q)));
-      h3.appendChild(document.createTextNode(q.name));
-      box.appendChild(h3);
-      var ul = el('ul');
-      var ws2 = winnersOf(q.prizeId);
-      ws2.forEach(function (w) {
-        var li = el('li');
-        li.appendChild(el('b', null, w.code));
-        li.appendChild(document.createTextNode(w.name));
-        ul.appendChild(li);
+    if (grid) {
+      clear(grid);
+      // Giai Khuyen khich nhan dien theo ten (khong khop ten thi dung so luong >= 6) va xep cuoi, chiem ca hang
+      function isKk(q) { var r = prizeRank(q); return r ? r === 4 : q.quantity >= 6; }
+      PRIZES.filter(function (q) { return !isKk(q); }).concat(PRIZES.filter(isKk)).forEach(function (q) {
+        var box = el('div', 'sg' + (isKk(q) ? ' kk' : ''));
+        var h3 = el('h3');
+        h3.appendChild(el('span', 'medal ' + medalClass(q.prizeId), medalText(q)));
+        h3.appendChild(document.createTextNode(q.name));
+        box.appendChild(h3);
+        var ul = el('ul');
+        var ws2 = winnersOf(q.prizeId);
+        ws2.forEach(function (w) {
+          var li = el('li');
+          li.appendChild(el('b', null, w.code));
+          li.appendChild(document.createTextNode(w.name));
+          ul.appendChild(li);
+        });
+        for (var k = ws2.length; k < q.quantity; k++) ul.appendChild(el('li', 'empty', 'Chưa quay'));
+        box.appendChild(ul);
+        grid.appendChild(box);
       });
-      for (var k = ws2.length; k < q.quantity; k++) ul.appendChild(el('li', 'empty', 'Chưa quay'));
-      box.appendChild(ul);
-      grid.appendChild(box);
-    });
+    }
+
+    // Render Scene Honor (Grand Stage View)
+    var gChamp = e.querySelector('#grandChampion');
+    var gOthers = e.querySelector('#grandOthers');
+    if (gChamp && gOthers) {
+      clear(gChamp);
+      clear(gOthers);
+      var totalWinners = D.winners.filter(function (w) { return !w.cancelled; });
+      if (!totalWinners.length) {
+        gChamp.appendChild(el('div', 'grand-empty', 'Chưa có kết quả quay số. Hãy quay số để vinh danh người trúng giải!'));
+      } else {
+        var champPrize = null;
+        var champWinners = [];
+        for (var i = 0; i < PRIZES.length; i++) {
+          var wsPz = winnersOf(PRIZES[i].prizeId);
+          if (wsPz.length) {
+            champPrize = PRIZES[i];
+            champWinners = wsPz;
+            break;
+          }
+        }
+        if (champPrize && champWinners.length) {
+          var card = el('div', 'champ-card');
+          var badge = el('div', 'champ-badge');
+          badge.appendChild(document.createTextNode('🏆 ' + champPrize.name.toUpperCase()));
+          card.appendChild(badge);
+          champWinners.forEach(function (cw) {
+            card.appendChild(el('div', 'champ-name', cw.name));
+            var meta = el('div', 'champ-meta');
+            meta.appendChild(el('span', 'champ-code', cw.code));
+            meta.appendChild(el('span', 'champ-phone', cw.phone + (cw.score != null ? ' · ' + cw.score + ' điểm' : '')));
+            card.appendChild(meta);
+          });
+          gChamp.appendChild(card);
+        }
+
+        PRIZES.forEach(function (pz) {
+          if (champPrize && pz.prizeId === champPrize.prizeId) return;
+          var wsPz = winnersOf(pz.prizeId);
+          if (!wsPz.length) return;
+          var col = el('div', 'go-col');
+          var h4 = el('h4');
+          h4.appendChild(el('span', 'medal ' + medalClass(pz.prizeId), medalText(pz)));
+          h4.appendChild(document.createTextNode(pz.name));
+          col.appendChild(h4);
+          var ul = el('ul');
+          wsPz.forEach(function (w) {
+            var li = el('li');
+            li.appendChild(el('b', null, w.code));
+            li.appendChild(el('span', null, w.name));
+            ul.appendChild(li);
+          });
+          col.appendChild(ul);
+          gOthers.appendChild(col);
+        });
+      }
+    }
   };
   Stage.prototype.showWinner = function (w) {
     var plate = this.el.querySelector('.plate');
@@ -361,6 +540,28 @@
     this.settle(lastWin());
     self.render();
   };
+  Stage.prototype.showWinners = function (ws, pz) {
+    if (!ws || !ws.length) { this.showWait(); return; }
+    if (ws.length === 1) { this.showWinner(ws[0]); return; }
+    var plate = this.el.querySelector('.plate');
+    clear(plate);
+    var box = el('div', 'multi-winners');
+    box.appendChild(el('div', 'mw-head', '🎉 Chúc mừng ' + ws.length + ' người trúng giải ' + (pz ? pz.name : '')));
+    var grid = el('div', 'mw-grid');
+    ws.forEach(function (w) {
+      var item = el('div', 'mw-item');
+      item.appendChild(el('span', 'mw-code', w.code));
+      var info = el('div', 'mw-info');
+      info.appendChild(el('div', 'mw-name', w.name));
+      info.appendChild(el('small', 'mw-phone', w.phone + (w.score != null ? ' · ' + w.score + ' đ' : '')));
+      item.appendChild(info);
+      grid.appendChild(item);
+    });
+    box.appendChild(grid);
+    plate.appendChild(box);
+    this.el.querySelector('.reelbox').classList.add('win');
+  };
+
   // Dung cac o tai ma nguoi trung do may chu tra ve
   Stage.prototype.stop = function (w, done) {
     var self = this, chars = CODE_RE.test(w.code) ? w.code.slice(PREFIX.length) : null, n = 0;
@@ -379,6 +580,32 @@
       self.setPos(r, 0, false);
       r.el.getBoundingClientRect();
       var dur = 1800 + i * 500;
+      self.setPos(r, (1 + i) * ALPHA.length + target, true, dur);
+      setTimeout(fin, dur + 40);
+    });
+  };
+
+  Stage.prototype.stopMulti = function (ws, pz, done) {
+    if (!ws || !ws.length || ws.length === 1) {
+      this.stop(ws ? ws[0] : null, done);
+      return;
+    }
+    var self = this, first = ws[0], chars = CODE_RE.test(first.code) ? first.code.slice(PREFIX.length) : null, n = 0;
+    this.busy = true;
+    function fin() {
+      if (++n < self.reels.length) return;
+      self.busy = false;
+      self.showWinners(ws, pz);
+      if (done) done();
+    }
+    this.reels.forEach(function (r, i) {
+      r.el.classList.remove('rolling');
+      if (!chars) { self.setPos(r, 0, false); setTimeout(fin, 0); return; }
+      var target = 1 + ALPHA.indexOf(chars.charAt(i));
+      if (R) { self.setPos(r, target, false); fin(); return; }
+      self.setPos(r, 0, false);
+      r.el.getBoundingClientRect();
+      var dur = 1400 + i * 300;
       self.setPos(r, (1 + i) * ALPHA.length + target, true, dur);
       setTimeout(fin, dur + 40);
     });
@@ -411,9 +638,15 @@
         stages.forEach(function (st) { st.roll(); });
         if (MODE === 'stage') { spinning = true; }
       } else if (evt.type === 'spin-result') {
-        stages[0].stop(evt.winner, function () {
+        var ws = evt.winners || [evt.winner];
+        var pz = prizeById(evt.prizeId) || (ws[0] ? prizeById(ws[0].prizeId) : null);
+        stages[0].stopMulti(ws, pz, function () {
           if (MODE === 'stage') { spinning = false; reload(); }
+          triggerCelebration();
         });
+        return;
+      } else if (evt.type === 'fireworks') {
+        triggerCelebration();
         return;
       } else if (evt.type === 'spin-fail') {
         spinning = false;
@@ -488,7 +721,34 @@
       box.appendChild(b);
     });
 
-    $('go').disabled = !canSpin();
+    var curPz = prizeById(S.cur);
+    var maxCan = curPz ? Math.min(curPz.remaining, D.remainingInPool) : 0;
+    var qtyBox = $('spinQtyBox');
+    if (qtyBox) {
+      if (curPz && curPz.remaining > 1 && maxCan > 1) {
+        qtyBox.hidden = false;
+        var b5 = $('btnQty5'), b10 = $('btnQty10'), bAll = $('btnQtyAll');
+        if (b5) { b5.hidden = maxCan < 5; }
+        if (b10) { b10.hidden = maxCan < 10; }
+        if (bAll) {
+          bAll.textContent = 'Tất cả (' + maxCan + ')';
+          bAll.dataset.qty = String(maxCan);
+        }
+        if (!S.spinCount || S.spinCount > maxCan) S.spinCount = 1;
+        document.querySelectorAll('#spinQtyBtns button').forEach(function (btn) {
+          var q = btn.dataset.qty === 'all' ? maxCan : parseInt(btn.dataset.qty, 10);
+          btn.classList.toggle('active', S.spinCount === q);
+        });
+      } else {
+        qtyBox.hidden = true;
+        S.spinCount = 1;
+      }
+    }
+
+    var goBtn = $('go');
+    goBtn.disabled = !canSpin();
+    var goLabel = (S.spinCount > 1) ? ('QUAY ' + S.spinCount + ' NGƯỜI') : 'QUAY';
+    goBtn.firstChild.textContent = goLabel;
     $('goSub').textContent = goSub();
     var tot = totals();
     $('cPart').textContent = D.participants;
@@ -498,25 +758,33 @@
     $('cWon').textContent = tot.awarded + '/' + tot.quantity;
     document.querySelectorAll('.hashT').forEach(function (x) { x.textContent = D.listHash; });
 
-    var ms = $('minScore'), locked = D.winners.length > 0 || spinning || !!pending;
+    var ms = $('minScore'), locked = (D ? D.minScoreLocked : false) || spinning || !!pending;
     if (document.activeElement !== ms) ms.value = D.minScore;
     ms.disabled = locked;
     $('minScoreHint').textContent = D.minScoreWarning ||
-      (D.winners.length > 0 ? 'Đã có người trúng nên không sửa được' : 'Chỉ sửa được khi chưa có người trúng');
+      (locked ? 'Đã có người trúng nên không sửa được' : 'Chỉ sửa được khi chưa có người trúng hoặc khi tập ứng viên điểm cũ đã hết');
+    document.querySelectorAll('.critMinScore').forEach(function (x) { x.textContent = D.minScore; });
 
     var tb = $('tb');
     clear(tb);
     if (!D.winners.length) {
       var tr0 = el('tr'), td0 = el('td', 'empty', 'Chưa có kết quả');
-      td0.colSpan = 5;
+      td0.colSpan = 6;
       tr0.appendChild(td0);
       tb.appendChild(tr0);
     } else {
-      D.winners.slice().reverse().forEach(function (w) {
+      D.winners.slice().reverse().forEach(function (w, idx) {
         var tr = el('tr', w.cancelled ? 'cancelled' : null);
+        var rankNo = D.winners.length - idx;
+        tr.appendChild(el('td', 'dim', '#' + rankNo));
         tr.appendChild(el('td', null, fmtTime(w.createdAt)));
         tr.appendChild(el('td', null, shortPrize(w.prizeName)));
-        tr.appendChild(el('td', 'no', w.code));
+
+        var tdCode = el('td', 'no');
+        tdCode.appendChild(document.createTextNode(w.code));
+        tdCode.appendChild(el('span', 'score-tag', w.score + ' đ'));
+        tr.appendChild(tdCode);
+
         var who = el('td');
         who.appendChild(el('span', 'nm', w.name));
         who.appendChild(el('br'));
@@ -526,7 +794,14 @@
           who.appendChild(el('small', 'why', 'Đã hủy' + (w.cancelReason ? ': ' + w.cancelReason : '')));
         }
         tr.appendChild(who);
+
         var act = el('td', 'act');
+        var bAud = el('button', 'tb sm', 'Chi tiết');
+        bAud.type = 'button';
+        bAud.setAttribute('aria-label', 'Xem thông tin kiểm toán đợt quay ' + w.code);
+        bAud.addEventListener('click', function () { openAudit(w, rankNo); });
+        act.appendChild(bAud);
+
         if (!w.cancelled) {
           var b = el('button', 'tb sm', 'Hủy…');
           b.type = 'button';
@@ -546,6 +821,9 @@
     S.scene = s;
     publish({ type: 'scene' });
     renderAll();
+    if (s === 'honor') {
+      triggerCelebration();
+    }
   }
   function setPrize(id) {
     if (spinning || pending || (stages[0] && stages[0].busy)) return;
@@ -604,7 +882,7 @@
     });
   }
   function post(job) {
-    return send('/spin', 'POST', { prizeId: job.prizeId, minScore: job.minScore, requestId: job.requestId });
+    return send('/spin', 'POST', { prizeId: job.prizeId, minScore: job.minScore, requestId: job.requestId, count: job.count || 1 });
   }
   function startSpin() {
     if (MODE !== 'control') return;
@@ -613,7 +891,16 @@
     if (spinning) return;
     spinning = true;                               // khoa ngay, bam lien tuc khong tao them lan quay
     if (!retry) {
-      pending = { requestId: uuid(), prizeId: S.cur, minScore: D.minScore };
+      var count = S.spinCount || 1;
+      var curPz = prizeById(S.cur);
+      if (curPz && curPz.remaining > 0) {
+        count = Math.min(count, curPz.remaining);
+      }
+      if (D && D.remainingInPool > 0) {
+        count = Math.min(count, D.remainingInPool);
+      }
+      count = Math.max(1, count);
+      pending = { requestId: uuid(), prizeId: S.cur, minScore: D.minScore, count: count };
     }
     var job = pending;
     setMsg('');
@@ -622,15 +909,14 @@
     applyAll({ type: 'spin-start' });
     renderCtl();
     post(job).then(function (res) {
-      var winner = {
-        code: res.winner.code, name: res.winner.name, phone: res.winner.phone,
-        prizeId: res.prize.prizeId
-      };
+      var ws = (res.winners && res.winners.length) ? res.winners : [res.winner];
+      var winner = ws[0];
       pending = null;
-      publish({ type: 'spin-result', winner: winner });
-      stages[0].stop(winner, function () {
+      publish({ type: 'spin-result', winner: winner, winners: ws, prizeId: res.prize.prizeId });
+      stages[0].stopMulti(ws, res.prize, function () {
         spinning = false;
         reload();
+        triggerCelebration();
       });
       renderCtl();
     }, fail);
@@ -645,20 +931,21 @@
     var topics = D.contest.topics.join(', ');
     area.appendChild(el('p', null, 'Cuộc thi: ' + D.contest.name + (topics ? ' · Chuyên đề: ' + topics : '') + ' · antoantaichinh.vn'));
     area.appendChild(el('p', null, 'Ngưỡng điểm: ' + D.minScore + ' · Số người đủ điều kiện: ' + D.qualified + ' (trên tổng ' + D.participants + ' người dự thi)'));
+    area.appendChild(el('p', null, 'Quy tắc chọn: Thí sinh có danh tính (Named), gộp 1 SĐT = 1 bài thi điểm cao nhất (ưu tiên nộp sớm), thuật toán Fisher–Yates CSPRNG.'));
     var hp = el('p', null, 'Mã kiểm chứng danh sách (SHA-256): ');
     hp.appendChild(el('code', null, D.listHash));
     area.appendChild(hp);
     area.appendChild(el('p', null, 'Ngày quay: ' + fmtDate(new Date())));
 
     var table = el('table'), head = el('tr');
-    ['#', 'Giờ', 'Giải', 'Mã', 'Họ tên', 'Điện thoại', 'Ghi chú'].forEach(function (t) { head.appendChild(el('th', null, t)); });
+    ['#', 'Giờ', 'Giải', 'Mã', 'Họ tên', 'Điện thoại', 'Điểm', 'Ghi chú'].forEach(function (t) { head.appendChild(el('th', null, t)); });
     var thead = el('thead');
     thead.appendChild(head);
     table.appendChild(thead);
     var body = el('tbody');
     if (!D.winners.length) {
       var tr0 = el('tr'), td0 = el('td', null, 'Chưa có kết quả');
-      td0.colSpan = 7;
+      td0.colSpan = 8;
       tr0.appendChild(td0);
       body.appendChild(tr0);
     }
@@ -666,13 +953,36 @@
       var tr = el('tr');
       var note = w.cancelled ? 'Đã hủy' + (w.cancelReason ? ': ' + w.cancelReason : '') : 'Hợp lệ';
       if (w.cancelled) tr.className = 'cancelled';
-      [i + 1, fmtTime(w.createdAt), w.prizeName || '', w.code, w.name, w.phone, note].forEach(function (t) { tr.appendChild(el('td', null, String(t))); });
+      [i + 1, fmtTime(w.createdAt), w.prizeName || '', w.code, w.name, w.phone, w.score + ' đ', note].forEach(function (t) { tr.appendChild(el('td', null, String(t))); });
       body.appendChild(tr);
     });
     table.appendChild(body);
     area.appendChild(table);
     area.appendChild(el('p', 'sign', 'Đại diện Ban tổ chức · Đại diện cơ quan chứng kiến · Thư ký'));
     window.print();
+  }
+
+  /* ---------- thong tin kiem toan ---------- */
+  function openAudit(w, rankNo) {
+    if (!w) return;
+    $('audTurn').textContent = '#' + rankNo;
+    $('audDrawId').textContent = w.drawId ? '#' + w.drawId : '--';
+    $('audCreatedAt').textContent = fmtTime(w.createdAt) + ' ' + fmtDate(new Date(w.createdAt));
+    $('audPrize').textContent = w.prizeName || '--';
+    $('audCode').textContent = w.code;
+    $('audWinner').textContent = w.name + ' (' + w.phone + ')';
+    $('audScore').textContent = w.score + ' điểm';
+    $('audStatus').textContent = w.cancelled ? 'Đã hủy' : 'Hợp lệ';
+    var wrap = $('audCancelWrap');
+    if (w.cancelled) {
+      wrap.hidden = false;
+      $('audCancelledAt').textContent = w.cancelledAt ? fmtTime(w.cancelledAt) + ' ' + fmtDate(new Date(w.cancelledAt)) : '--';
+      $('audCancelledBy').textContent = w.cancelledBy || '--';
+      $('audCancelReason').textContent = w.cancelReason || '--';
+    } else {
+      wrap.hidden = true;
+    }
+    $('dlgAudit').showModal();
   }
 
   /* ---------- huy ket qua ---------- */
@@ -729,6 +1039,17 @@
     document.querySelectorAll('.sc').forEach(function (b) { b.addEventListener('click', function () { setScene(b.dataset.scene); }); });
     $('go').addEventListener('click', startSpin);
     $('bRetry').addEventListener('click', startSpin);
+    document.querySelectorAll('#spinQtyBtns button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (spinning || pending) return;
+        var curPz = prizeById(S.cur);
+        var maxCan = curPz ? Math.min(curPz.remaining, D ? D.remainingInPool : 1) : 1;
+        var q = this.dataset.qty === 'all' ? maxCan : parseInt(this.dataset.qty, 10);
+        if (isNaN(q) || q < 1) q = 1;
+        S.spinCount = Math.min(q, maxCan);
+        renderCtl();
+      });
+    });
     document.querySelectorAll('.sw').forEach(function (s) {
       s.addEventListener('click', function () {
         if (savingOpt) return;
@@ -760,10 +1081,41 @@
     $('bOpen').addEventListener('click', function () {
       window.open(STAGE_URL, 'antc-quay-so-stage', 'popup=yes,width=1280,height=720');
     });
+    if ($('bFireworks')) {
+      $('bFireworks').addEventListener('click', function () {
+        publish({ type: 'fireworks' });
+        applyAll({ type: 'fireworks' });
+      });
+    }
     $('bPrint').addEventListener('click', printMinutes);
+    if ($('bCopyHash')) {
+      $('bCopyHash').addEventListener('click', function () {
+        if (!D || !D.listHash) return;
+        function done() {
+          var s = $('hashCopyStatus');
+          if (s) { s.hidden = false; setTimeout(function () { s.hidden = true; }, 2500); }
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(D.listHash).then(done, function () {});
+        } else {
+          var ta = document.createElement('textarea');
+          ta.value = D.listHash;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          done();
+        }
+      });
+    }
+    if ($('bCloseAudit')) {
+      $('bCloseAudit').addEventListener('click', function () {
+        $('dlgAudit').close();
+      });
+    }
     $('minScore').addEventListener('change', function () {
       var v = parseInt(this.value, 10);
-      if (isNaN(v) || v < 0 || spinning || pending || (D && D.winners.length > 0)) { this.value = D ? D.minScore : ''; return; }
+      if (isNaN(v) || v < 0 || spinning || pending || (D && D.minScoreLocked)) { this.value = D ? D.minScore : ''; return; }
       S.minScore = v;
       publish({ type: 'refresh' });
       setMsg('');
@@ -771,15 +1123,30 @@
     });
     $('msgLogin').href = '/quay-so/dang-nhap?returnUrl=' + encodeURIComponent(location.pathname);
     setInterval(function () {
-      var ok = Date.now() - pingSeen < 4000;
-      $('conn').classList.toggle('ok', ok);
-      $('connT').textContent = ok ? 'Màn hình trình chiếu đã kết nối' : 'Chưa mở màn hình trình chiếu';
+      var localOk = Date.now() - pingSeen < 4000;
+      request('/contests/' + encodeURIComponent(ID) + '/sync').then(function (res) {
+        var ok = localOk || (res && !!res.stageConnected);
+        $('conn').classList.toggle('ok', ok);
+        $('connT').textContent = ok ? 'Màn hình trình chiếu đã kết nối' : 'Chưa mở màn hình trình chiếu';
+        if (res && res.seq > lastSeq) {
+          receive(res);
+        }
+      }, function () {
+        $('conn').classList.toggle('ok', localOk);
+        $('connT').textContent = localOk ? 'Màn hình trình chiếu đã kết nối' : 'Chưa mở màn hình trình chiếu';
+      });
     }, 1000);
   } else {
     setInterval(function () {
       try { localStorage.setItem(PING, String(Date.now())); } catch (e) { /* bo qua */ }
       if (bc) try { bc.postMessage({ ping: 1 }); } catch (e) { /* bo qua */ }
-    }, 1500);
+      send('/stage-ping', 'POST', {}).catch(function () {});
+      request('/contests/' + encodeURIComponent(ID) + '/sync').then(function (res) {
+        if (res && res.seq > lastSeq) {
+          receive(res);
+        }
+      }).catch(function () {});
+    }, 1000);
   }
 
   document.addEventListener('keydown', function (e) {
@@ -794,7 +1161,11 @@
     } else if (e.key === '1') { setScene('idle'); }
     else if (e.key === '2') { setScene('draw'); }
     else if (e.key === '3') { setScene('summary'); }
-    else if (e.key === 'ArrowRight') { stepPrize(1); }
+    else if (e.key === '4') { setScene('honor'); }
+    else if (e.key === 'p' || e.key === 'P') {
+      publish({ type: 'fireworks' });
+      applyAll({ type: 'fireworks' });
+    } else if (e.key === 'ArrowRight') { stepPrize(1); }
     else if (e.key === 'ArrowLeft') { stepPrize(-1); }
     else if ((e.key === 'f' || e.key === 'F') && MODE === 'stage') {
       try {

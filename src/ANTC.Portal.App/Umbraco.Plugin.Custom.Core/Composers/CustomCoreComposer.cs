@@ -99,6 +99,7 @@ public class CustomCoreComposer : IComposer
         builder.Services.AddScoped<IContestCatalog, ContestCatalog>();
         builder.Services.AddScoped<QuestionSubmissionService>();
         builder.Services.AddScoped<IContestAdminService, ContestAdminService>();
+        builder.Services.AddScoped<IContestWinnerAdminService, ContestWinnerAdminService>();
         builder.Services.AddScoped<ContestResultsService>();
         builder.Services.AddScoped<PortalDrawService>();
         builder.Services.AddScoped<Umbraco.Plugin.Custom.Core.Administration.ContestReportingService>();

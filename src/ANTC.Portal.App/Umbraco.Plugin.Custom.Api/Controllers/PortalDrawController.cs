@@ -8,7 +8,7 @@ using Umbraco.Plugin.Custom.Core.Contest;
 
 namespace Umbraco.Plugin.Custom.Api.Controllers;
 
-public sealed record PortalSpinRequest(long? PrizeId, int? MinScore, Guid? RequestId);
+public sealed record PortalSpinRequest(long? PrizeId, int? MinScore, Guid? RequestId, int? Count = 1);
 
 public sealed record PortalCancelRequest(string? ReasonCode, string? ReasonText);
 
@@ -50,10 +50,12 @@ public sealed class PortalDrawController(PortalDrawService service, IMemberManag
         if (request.RequestId is null || request.RequestId == Guid.Empty) fields["requestId"] = "Phải gửi mã yêu cầu để chống quay lặp khi thử lại.";
         if (request.PrizeId is null or <= 0) fields["prizeId"] = "Phải chọn giải thưởng.";
         if (request.MinScore is null or < 0) fields["minScore"] = "Điểm tối thiểu là bắt buộc và không được âm.";
+        int count = request.Count ?? 1;
+        if (count < 1) fields["count"] = "Số lượng người quay phải từ 1 trở lên.";
         if (fields.Count > 0) throw new ContestAdminValidationException(fields);
         var member = await members.GetCurrentMemberAsync();
         if (member is null) return Unauthorized(Error("UNAUTHORIZED", "Vui lòng đăng nhập khu vực quay số."));
-        return Ok(await service.SpinAsync(id, request.PrizeId!.Value, request.MinScore!.Value, request.RequestId!.Value, "member:" + member.Key, ct));
+        return Ok(await service.SpinAsync(id, request.PrizeId!.Value, request.MinScore!.Value, count, request.RequestId!.Value, "member:" + member.Key, ct));
     });
 
     /// <summary>Quay số portal: hủy một kết quả trúng có lý do; trả lại suất giải nhưng người bị hủy không quay vào lại được.</summary>
@@ -84,6 +86,28 @@ public sealed class PortalDrawController(PortalDrawService service, IMemberManag
         if (member is null) return Unauthorized(Error("UNAUTHORIZED", "Vui lòng đăng nhập khu vực quay số."));
         return Ok(await service.SaveDisplayAsync(id,
             new(request.ShowLiveBadge!.Value, request.ShowAntiScamTicker!.Value, request.TransparentBackground!.Value), member.UserName!, ct));
+    });
+
+    /// <summary>Quay số portal: đọc trạng thái đồng bộ thời gian thực cho máy trình chiếu / máy điều khiển (Task 3.1).</summary>
+    [HttpGet("contests/{id:long}/sync")]
+    public Task<IActionResult> GetSync(long id, CancellationToken ct) => Execute(async () => Ok(await service.GetSyncStateAsync(id, ct)));
+
+    /// <summary>Quay số portal: cập nhật lệnh/trạng thái đồng bộ từ máy điều khiển.</summary>
+    [HttpPost("contests/{id:long}/sync")]
+    [ValidateAntiForgeryToken]
+    public Task<IActionResult> UpdateSync(long id, [FromBody] PortalDrawSyncCommand command, CancellationToken ct) => Execute(async () =>
+    {
+        var member = await members.GetCurrentMemberAsync();
+        if (member is null) return Unauthorized(Error("UNAUTHORIZED", "Vui lòng đăng nhập khu vực quay số."));
+        return Ok(await service.UpdateSyncStateAsync(id, command, member.UserName!, ct));
+    });
+
+    /// <summary>Quay số portal: máy trình chiếu ping định kỳ báo trạng thái kết nối.</summary>
+    [HttpPost("contests/{id:long}/stage-ping")]
+    public Task<IActionResult> StagePing(long id, CancellationToken ct) => Execute(async () =>
+    {
+        await service.PingStageAsync(id, ct);
+        return Ok(new { success = true });
     });
 
     private async Task<IActionResult> Execute(Func<Task<IActionResult>> action)
